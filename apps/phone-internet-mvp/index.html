@@ -1,0 +1,549 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <title>Kobolin Remote Link</title>
+    <script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+    <style>
+      :root {
+        color-scheme: light;
+        --bg: #f6f7f8;
+        --panel: #ffffff;
+        --text: #151719;
+        --muted: #6a7178;
+        --line: #d7dce0;
+        --accent: #0f766e;
+        --accent-dark: #0b5f59;
+        --danger: #b42318;
+        --ok: #137333;
+        --idle: #9a6700;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: var(--bg);
+        color: var(--text);
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+
+      main {
+        width: min(680px, 100%);
+        margin: 0 auto;
+        padding: max(18px, env(safe-area-inset-top)) 16px max(22px, env(safe-area-inset-bottom));
+      }
+
+      header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 16px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 24px;
+        line-height: 1.15;
+        letter-spacing: 0;
+      }
+
+      .status {
+        min-width: 92px;
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--panel);
+        text-align: center;
+        font-size: 13px;
+        font-weight: 700;
+      }
+
+      .status[data-state="connected"] {
+        color: var(--ok);
+      }
+
+      .status[data-state="connecting"] {
+        color: var(--idle);
+      }
+
+      .status[data-state="error"] {
+        color: var(--danger);
+      }
+
+      section {
+        margin: 14px 0;
+        padding: 14px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--panel);
+      }
+
+      label {
+        display: block;
+        margin-bottom: 6px;
+        color: var(--muted);
+        font-size: 13px;
+        font-weight: 700;
+      }
+
+      input,
+      button {
+        font: inherit;
+      }
+
+      input[type="text"] {
+        width: 100%;
+        height: 44px;
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: #fff;
+        color: var(--text);
+        font-size: 16px;
+      }
+
+      input[type="range"] {
+        width: 100%;
+        accent-color: var(--accent);
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+
+      .segmented {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+
+      .role-button,
+      .action-button {
+        height: 44px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: #fff;
+        color: var(--text);
+        font-weight: 700;
+      }
+
+      .role-button[aria-pressed="true"],
+      .action-button.primary {
+        border-color: var(--accent);
+        background: var(--accent);
+        color: #fff;
+      }
+
+      .action-button.primary:active {
+        background: var(--accent-dark);
+      }
+
+      .value-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .value {
+        min-width: 72px;
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+        font-size: 34px;
+        font-weight: 800;
+      }
+
+      .metric {
+        display: grid;
+        gap: 2px;
+        padding: 12px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: #fbfcfd;
+      }
+
+      .metric span {
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 700;
+      }
+
+      .metric strong {
+        font-size: 22px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .log {
+        min-height: 92px;
+        max-height: 180px;
+        overflow: auto;
+        padding: 10px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: #111417;
+        color: #e7eaed;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+        line-height: 1.45;
+        white-space: pre-wrap;
+      }
+
+      .muted {
+        color: var(--muted);
+        font-size: 13px;
+      }
+
+      @media (max-width: 460px) {
+        header,
+        .grid {
+          grid-template-columns: 1fr;
+        }
+
+        header {
+          display: grid;
+        }
+
+        .status {
+          width: 100%;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div>
+          <h1>Kobolin Remote Link</h1>
+          <div class="muted" id="topicLabel"></div>
+          <div class="muted" id="mqttLabel"></div>
+        </div>
+        <div class="status" id="status" data-state="connecting">未接続</div>
+      </header>
+
+      <section>
+        <div class="grid">
+          <div>
+            <label for="roomInput">Room ID</label>
+            <input id="roomInput" type="text" autocomplete="off" autocapitalize="none" spellcheck="false">
+          </div>
+          <div>
+            <label>Role</label>
+            <div class="segmented">
+              <button class="role-button" id="roleA" type="button" aria-pressed="true">A</button>
+              <button class="role-button" id="roleB" type="button" aria-pressed="false">B</button>
+            </div>
+          </div>
+        </div>
+        <div class="grid" style="margin-top: 12px;">
+          <button class="action-button" id="shareButton" type="button">Room URL共有</button>
+          <button class="action-button" id="newRoomButton" type="button">新規Room</button>
+        </div>
+      </section>
+
+      <section>
+        <div class="value-row">
+          <label for="valueInput">Send Value</label>
+          <div class="value" id="valueLabel">0</div>
+        </div>
+        <input id="valueInput" type="range" min="0" max="255" value="0">
+        <div class="grid" style="margin-top: 12px;">
+          <button class="action-button" id="zeroButton" type="button">0</button>
+          <button class="action-button primary" id="sendButton" type="button">送信</button>
+        </div>
+      </section>
+
+      <section>
+        <div class="grid">
+          <div class="metric">
+            <span>Remote Value</span>
+            <strong id="remoteValue">-</strong>
+          </div>
+          <div class="metric">
+            <span>Latency</span>
+            <strong id="latencyValue">-</strong>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <label>Log</label>
+        <div class="log" id="log"></div>
+      </section>
+    </main>
+
+    <script>
+      const brokerUrls = [
+        "wss://broker.emqx.io:8084/mqtt",
+        "wss://test.mosquitto.org:8081/mqtt"
+      ];
+
+      const els = {
+        status: document.getElementById("status"),
+        topicLabel: document.getElementById("topicLabel"),
+        mqttLabel: document.getElementById("mqttLabel"),
+        roomInput: document.getElementById("roomInput"),
+        roleA: document.getElementById("roleA"),
+        roleB: document.getElementById("roleB"),
+        valueInput: document.getElementById("valueInput"),
+        valueLabel: document.getElementById("valueLabel"),
+        shareButton: document.getElementById("shareButton"),
+        newRoomButton: document.getElementById("newRoomButton"),
+        zeroButton: document.getElementById("zeroButton"),
+        sendButton: document.getElementById("sendButton"),
+        remoteValue: document.getElementById("remoteValue"),
+        latencyValue: document.getElementById("latencyValue"),
+        log: document.getElementById("log")
+      };
+
+      const params = new URLSearchParams(location.search);
+      const savedRoom = localStorage.getItem("kobolin-room") || "";
+      const savedRole = localStorage.getItem("kobolin-role") || "A";
+      let room = sanitizeRoom(params.get("room") || savedRoom || makeRoomId());
+      const paramRole = params.get("role");
+      let role = paramRole === "A" || paramRole === "B" ? paramRole : savedRole === "B" ? "B" : "A";
+      let client = null;
+      let brokerIndex = 0;
+      let reconnectTimer = null;
+
+      els.roomInput.value = room;
+      setRole(role);
+      updateTopicLabel();
+      updateUrl();
+      connect();
+
+      els.roleA.addEventListener("click", () => {
+        setRole("A");
+        restart();
+      });
+
+      els.roleB.addEventListener("click", () => {
+        setRole("B");
+        restart();
+      });
+
+      els.roomInput.addEventListener("change", () => {
+        room = sanitizeRoom(els.roomInput.value || makeRoomId());
+        els.roomInput.value = room;
+        localStorage.setItem("kobolin-room", room);
+        restart();
+      });
+
+      els.valueInput.addEventListener("input", () => {
+        els.valueLabel.textContent = els.valueInput.value;
+      });
+
+      els.shareButton.addEventListener("click", async () => {
+        const oppositeRole = role === "A" ? "B" : "A";
+        const shareUrl = `${location.origin}${location.pathname}?room=${encodeURIComponent(room)}&role=${oppositeRole}`;
+        try {
+          if (navigator.share) {
+            await navigator.share({
+              title: "Kobolin Remote Link",
+              text: `Room ${room} / Role ${oppositeRole}`,
+              url: shareUrl
+            });
+          } else if (navigator.clipboard) {
+            await navigator.clipboard.writeText(shareUrl);
+            appendLog("room url copied");
+          } else {
+            prompt("Room URL", shareUrl);
+          }
+        } catch (error) {
+          appendLog("share canceled");
+        }
+      });
+
+      els.newRoomButton.addEventListener("click", () => {
+        room = makeRoomId();
+        els.roomInput.value = room;
+        localStorage.setItem("kobolin-room", room);
+        restart();
+      });
+
+      els.zeroButton.addEventListener("click", () => {
+        els.valueInput.value = "0";
+        els.valueLabel.textContent = "0";
+        publishValue(0);
+      });
+
+      els.sendButton.addEventListener("click", () => {
+        publishValue(Number(els.valueInput.value));
+      });
+
+      function connect() {
+        clearTimeout(reconnectTimer);
+        setStatus("connecting", "接続中");
+        updateTopicLabel();
+
+        const url = brokerUrls[brokerIndex % brokerUrls.length];
+        const clientId = `kobolin_${role}_${Math.random().toString(16).slice(2)}_${Date.now()}`;
+
+        appendLog(`connect ${url}`);
+        client = mqtt.connect(url, {
+          clientId,
+          clean: true,
+          keepalive: 20,
+          reconnectPeriod: 0,
+          connectTimeout: 7000
+        });
+
+        client.on("connect", () => {
+          const topic = roomTopic();
+          client.subscribe(topic, { qos: 0 }, (err) => {
+            if (err) {
+              appendLog(`subscribe error ${err.message || err}`);
+              setStatus("error", "購読失敗");
+              return;
+            }
+            setStatus("connected", "接続済み");
+            appendLog(`subscribe ${topic}`);
+            publishValue(Number(els.valueInput.value));
+          });
+        });
+
+        client.on("message", (_topic, data) => {
+          try {
+            const payload = JSON.parse(data.toString());
+            appendLog(`raw ${_topic}`);
+            if (!payload || payload.room !== room) {
+              appendLog(`ignored room=${payload && payload.room}`);
+              return;
+            }
+            if (payload.role === role) {
+              appendLog(`ignored self ${payload.role}`);
+              return;
+            }
+            const latency = Math.max(0, Date.now() - Number(payload.sentAt || Date.now()));
+            els.remoteValue.textContent = String(payload.value);
+            els.latencyValue.textContent = `${latency}ms`;
+            appendLog(`receive ${payload.role}: ${payload.value} ${latency}ms`);
+          } catch (error) {
+            appendLog("receive invalid payload");
+          }
+        });
+
+        client.on("error", (error) => {
+          appendLog(`error ${error.message || error}`);
+          failover();
+        });
+
+        client.on("close", () => {
+          if (els.status.dataset.state !== "error") {
+            setStatus("connecting", "再接続中");
+          }
+          scheduleReconnect();
+        });
+      }
+
+      function restart() {
+        localStorage.setItem("kobolin-room", room);
+        localStorage.setItem("kobolin-role", role);
+        updateUrl();
+        updateTopicLabel();
+        els.remoteValue.textContent = "-";
+        els.latencyValue.textContent = "-";
+        if (client) {
+          client.end(true);
+          client = null;
+        }
+        brokerIndex = 0;
+        connect();
+      }
+
+      function failover() {
+        setStatus("error", "切断");
+        if (client) {
+          client.end(true);
+          client = null;
+        }
+        brokerIndex += 1;
+        scheduleReconnect();
+      }
+
+      function scheduleReconnect() {
+        if (reconnectTimer) {
+          return;
+        }
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          connect();
+        }, 1500);
+      }
+
+      function publishValue(value) {
+        if (!client || !client.connected) {
+          appendLog("send skipped: offline");
+          return;
+        }
+
+        const payload = {
+          room,
+          role,
+          value: clamp(value, 0, 255),
+          sentAt: Date.now()
+        };
+
+        client.publish(sendTopic(), JSON.stringify(payload), { qos: 0, retain: false });
+        appendLog(`send ${role}: ${payload.value}`);
+      }
+
+      function setRole(nextRole) {
+        role = nextRole;
+        els.roleA.setAttribute("aria-pressed", role === "A" ? "true" : "false");
+        els.roleB.setAttribute("aria-pressed", role === "B" ? "true" : "false");
+      }
+
+      function setStatus(state, text) {
+        els.status.dataset.state = state;
+        els.status.textContent = text;
+      }
+
+      function sendTopic() {
+        return `kobolin/remote-link/${room}/${role}`;
+      }
+
+      function roomTopic() {
+        return `kobolin/remote-link/${room}/+`;
+      }
+
+      function updateTopicLabel() {
+        els.topicLabel.textContent = `${room} / ${role}`;
+        els.mqttLabel.textContent = `send: ${sendTopic()} / listen: ${roomTopic()}`;
+      }
+
+      function updateUrl() {
+        const next = `${location.pathname}?room=${encodeURIComponent(room)}&role=${role}`;
+        history.replaceState(null, "", next);
+      }
+
+      function appendLog(message) {
+        const time = new Date().toLocaleTimeString("ja-JP", {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit"
+        });
+        els.log.textContent = `[${time}] ${message}\n${els.log.textContent}`.slice(0, 3000);
+      }
+
+      function sanitizeRoom(value) {
+        return String(value).trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32) || makeRoomId();
+      }
+
+      function makeRoomId() {
+        return `room-${Math.random().toString(36).slice(2, 8)}`;
+      }
+
+      function clamp(value, min, max) {
+        return Math.min(max, Math.max(min, Number.isFinite(value) ? value : min));
+      }
+    </script>
+  </body>
+</html>
